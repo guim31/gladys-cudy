@@ -1,8 +1,8 @@
 {
-  "name": "gladys-integration-template-js",
+  "name": "gladys-cudy",
   "version": "1.0.0",
   "private": true,
-  "description": "Official starter template to build an external integration for Gladys Assistant with the JavaScript SDK.",
+  "description": "Gladys Assistant integration for Cudy routers: presence, WAN, 4G/5G signal, connected devices (local, read-only).",
   "type": "module",
   "main": "index.js",
   "scripts": {

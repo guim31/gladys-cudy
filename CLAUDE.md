@@ -31,15 +31,24 @@ pushing.
 ## Architecture
 
 ```
-index.js                          SDK wiring only: handlers registered before connect()
-src/devices/index.js              registry of the device blueprints + dispatch helpers
-src/devices/<type>.js             one device type per file (buildDevice, onPoll, onSetValue...)
-src/scenes.js                     scene action handlers (manifest `scene_actions`)
-src/widgets.js                    dashboard widget handlers (manifest `widgets`)
+index.js                          SDK wiring only (src/app.js registers the handlers before connect())
+src/app.js                        every SDK handler, shared with the tests
+src/hub.js                        reading timer, presence, states, scene events, actions, report
+src/devices.js                    the router and client devices (features, names in 4 languages)
+src/presence.js                   presence with departure delay
+src/widgets.js                    dashboard widgets `router` and `presence`
+src/scenes.js                     scene action `read_router`
+src/texts.js                      status, errors and report texts (4 languages)
 src/config.js                     DEFAULT_CONFIG (mirrors the manifest defaults) + normalization
-src/weather.js                    example driver (Open-Meteo)
+src/cudy/client.js                LuCI session: login schemes, sysauth cookie, pages
+src/cudy/parse.js                 parsers of the login page, device list, WAN and modem status
+src/cudy/html.js                  minimal HTML reading (tables, cells, attributes)
+src/cudy/http.js                  node:http(s) request seam
+src/cudy/errors.js                error kinds (unreachable, not_cudy, auth, protocol)
 gladys-assistant-integration.json manifest: name, config_schema, actions, image...
-docs/en.md, docs/fr.md            user documentation, re-hosted by Gladys (mandatory)
+docs/{en,fr,de,es}.md             user documentation, re-hosted by Gladys (mandatory)
+test/helpers/fakeCudy.js          in-memory Cudy router (3 login schemes) on the fixtures
+test/fixtures/cudy/               real pages recorded by usersaynoso/ha-cudy-router (not formatted)
 test/                             node --test, against the SDK's fake Gladys (integration-sdk/testing)
 .github/scripts/release.mjs       release helpers (manifest bump, changelog), tested in test/
 ```
@@ -259,3 +268,33 @@ long, et sur un « Sie »/« Ihr… » de politesse en allemand. Le store exige 
 - Docs `en`, `fr`, `de`, `es` avec les mêmes sections.
 - Chauffe, ouverture, sécurité : ne rien rendre pilotable « comme un thermostat » ou par un assistant
   vocal quand une erreur serait dangereuse (leçon d'OctoPrint).
+
+## Cudy (propre à cette intégration)
+
+- **Firmware Cudy = LuCI maison** : pas d'API JSON, des pages HTML (`/cgi-bin/luci/admin/...`) lues par
+  `src/cudy/parse.js`, en anglais (`luci_language=en` au login, `Accept-Language: en`). Un libellé
+  renommé par un firmware fait perdre la valeur, jamais une valeur fausse : garder ce principe.
+- **Trois schémas de connexion** (repris de usersaynoso/ha-cudy-router, GPL-3.0 : faits seulement,
+  aucun code copié) : défi `POST admin/login` → `{salt, kdfiter, nonce, key}` (firmware 2.5+ :
+  PBKDF2-SHA256 si `kdfiter` > 0, sinon SHA-256(mdp+sel) ; puis SHA-256(hash+nonce), ou sans nonce
+  `hash:PBKDF2(1 000 000)` ; chiffré RSA-OAEP **SHA-256 et MGF1-SHA-256**, clé PEM en base64) ;
+  formulaire salé `token` + `salt` (LT, P) : SHA-256(SHA-256(mdp+sel)+token) ; sinon mot de passe en
+  clair. Le client **choisit** le schéma offert au lieu d'essayer les trois : un seul mot de passe
+  envoyé par connexion (le routeur peut bloquer après des échecs). Un refus attend 30 min
+  (`authRetryMs`), sauf configuration enregistrée ou « Tester la connexion ».
+- Session : cookie `sysauth` (ou `sysauth_http`/`sysauth_https`), gardé entre les lectures ; une page en
+  403, une redirection ou le formulaire de connexion = session finie, une reconnexion, puis AUTH.
+- Modèle et firmware : pied de la page de connexion (`HW: WR3600H V1.0`, `FW: 2.5.30-…`), lu à chaque
+  connexion. L'identifiant de l'appareil routeur est la constante `router` (un routeur par intégration).
+- **WAN** : connecté si l'en-tête du tableau dit « Connected », sinon si une adresse IP est donnée ;
+  « Disconnected » est une **hypothèse** (aucune page coupée publiée). Internet = WAN ou lien 4G/5G.
+- **Modem** (`gcom/status`, + `?detail=1&iface=4g`) : « Network Type » porte opérateur + génération
+  (« EE 5G-NSA ») ; les barres viennent de la classe d'icône `icon-4gN` (sur un lien 5G-NSA, l'icône
+  dit 4G : c'est l'ancre LTE, le libellé fait foi), sinon de l'index RSSI (0-31). Une page de modem
+  absente ou sans champ = pas de modem, plus lue jusqu'à la prochaine configuration.
+- Liste des appareils : deux mises en page (divs `-ipmac`/`-speed`/`-hostname` anciennes, cellules
+  nouvelles) ; une ligne d'appareil exige IP **et** MAC dans la même cellule (la page WAN montre une
+  MAC seule).
+- Les fixtures HTML réelles sont **exclues de Prettier** (`.prettierignore`) : ne pas les reformater.
+- Lecture seule : pas de bouton de widget, pas de commande. Les SMS, le VPN et le redémarrage
+  existent dans l'intégration HA mais sont volontairement hors champ.
