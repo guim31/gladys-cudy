@@ -213,3 +213,53 @@ test('another address forgets the router read before', async (t) => {
   assert.equal(w.fake.connectionStatus.connected, false);
   assert.match(w.fake.connectionStatus.message.en, /does not answer/);
 });
+
+test('"read_router" honours the delay after a refused password; the test does not', async (t) => {
+  const router = new FakeCudy({ password: 'another' });
+  const w = await world(t, { device: router });
+  for (let i = 0; i < 3; i += 1) {
+    const ack = await w.fake.sceneAction('read_router', {});
+    assert.equal(ack.success, false);
+    assert.match(ack.error.en, /password refused/);
+  }
+  assert.equal(router.logins, 1, 'no login sent by the scenes');
+  await w.fake.action('test_connection', {});
+  assert.equal(router.logins, 2);
+});
+
+test('a failing modem page does not hide the modem for good', async (t) => {
+  const w = await world(t, { deviceOptions: { cellular: 'cellular_lt500d.html' } });
+  const handle = w.router.handle.bind(w.router);
+  w.router.handle = async (url, options) =>
+    url.includes('gcom') ? { status: 502, headers: {}, body: '' } : handle(url, options);
+  await later(w, 1);
+  w.router.handle = handle;
+  await later(w, 1);
+  assert.equal(w.hub.snapshot.reading.cellular?.operator, 'Movistar');
+});
+
+test('Internet restored is fired even after a reading without link information', async (t) => {
+  const w = await world(t);
+  w.router.setInternet(false);
+  await later(w, 1);
+  const wan = w.router.wanFixture;
+  w.router.wanFixture = 'modern_devices.html'; // no WAN field at all
+  await later(w, 1);
+  w.router.wanFixture = wan;
+  w.router.setInternet(true);
+  await later(w, 1);
+  assert.deepEqual(
+    events(w, 'internet_up').map((event) => event.data),
+    [{ down_minutes: 2 }],
+  );
+});
+
+test('an unexpected error of a reading shows in the status', async (t) => {
+  const w = await world(t);
+  t.mock.method(w.hub, 'read', async () => {
+    throw new TypeError('boom');
+  });
+  await later(w, 1);
+  assert.equal(w.fake.connectionStatus.connected, false);
+  assert.match(w.fake.connectionStatus.message.en, /unexpected answer/i);
+});

@@ -174,6 +174,7 @@ test('modem status: the RSSI index gives the bars without icon; no modem field i
     [27, 18, 12, 6, 2].map((rssi) => parseCellular(page(rssi)).bars),
     [4, 3, 2, 1, 0],
   );
+  assert.equal(parseCellular(page('-67 dBm')).bars, null, 'a dBm value gives no bars');
   assert.equal(parseCellular(fixture('wan_wr3000s_detail.html')), null);
   assert.equal(parseCellular(''), null);
 });

@@ -165,3 +165,42 @@ test('the login form carries the user, the time zone, the time and English', asy
   assert.equal(form.get('luci_language'), 'en');
   assert.equal(form.get('_csrf'), 'csrf-token');
 });
+
+test('a challenge firmware that gives no challenge: PROTOCOL, never a weaker scheme', async () => {
+  const { router, client } = setup();
+  const handle = router.handle.bind(router);
+  router.handle = async (url, options) =>
+    url.endsWith('/admin/login')
+      ? { status: 429, headers: {}, body: 'Too Many Requests' }
+      : handle(url, options);
+  assert.equal((await kindOf(client.page(PATHS.DEVICES))).kind, ERROR_KINDS.PROTOCOL);
+  assert.equal(router.logins, 0, 'no password sent');
+});
+
+test('the older firmware answering its login page to the challenge: plain login', async () => {
+  const { router, client } = setup({ scheme: 'plain' });
+  const handle = router.handle.bind(router);
+  const page = fixture('wr3600h_login.html').replace(/sysauth\.js|jsencrypt[^"]*/g, 'x.js');
+  router.handle = async (url, options) => {
+    if (url.endsWith('/admin/login')) {
+      return { status: 403, headers: {}, body: page };
+    }
+    const answer = await handle(url, options);
+    return url.endsWith('/cgi-bin/luci/') && options.method !== 'POST'
+      ? { ...answer, body: page }
+      : answer;
+  };
+  await client.page(PATHS.DEVICES);
+  assert.equal(client.scheme, 'plain');
+});
+
+test('an optional page refused right after a login is absent, not a session loop', async () => {
+  const { router, client } = setup();
+  const handle = router.handle.bind(router);
+  router.handle = async (url, options) =>
+    url.includes('gcom')
+      ? { status: 403, headers: {}, body: fixture('wr3600h_login.html') }
+      : handle(url, options);
+  assert.equal(await client.page(PATHS.CELLULAR, { optional: true }), null);
+  assert.equal(router.logins, 1);
+});

@@ -360,8 +360,9 @@ export function parseCellular(html) {
       break;
     }
   }
-  if (bars === null && rssi !== null) {
-    // The RSSI of the modem is an index (0 to 31), as the Cudy interface shows it.
+  if (bars === null && rssi !== null && rssi >= 0 && rssi <= 31) {
+    // The RSSI of the modem is an index (0 to 31), as the Cudy interface shows
+    // it; a value in dBm gives no bars rather than wrong ones.
     bars = rssi > 20 ? 4 : rssi > 15 ? 3 : rssi > 10 ? 2 : rssi > 5 ? 1 : 0;
   }
   let connected = headerState(html);

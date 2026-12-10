@@ -134,6 +134,7 @@ export class CudyHub {
     this.cellularSupported = null;
     this.internetDownSince = null;
     this.lastPublicIp = null;
+    this.lastInternet = null;
     this.presence = new PresenceTracker({
       awayDelayMs: this.config?.awayDelayMs ?? 0,
       now: () => this.now(),
@@ -208,8 +209,12 @@ export class CudyHub {
     this.presence.awayDelayMs = config.awayDelayMs;
     // The names may have changed.
     this.discoveryKey = null;
-    await this.pollAll();
-    this.schedulePoll();
+    try {
+      await this.pollAll();
+    } finally {
+      // An unexpected error of the first reading never stops the timer.
+      this.schedulePoll();
+    }
   }
 
   async stop() {
@@ -274,10 +279,13 @@ export class CudyHub {
     try {
       reading = await this.read();
     } catch (err) {
-      if (!(err instanceof CudyError)) {
-        throw err;
-      }
-      await this.applyFailure(err);
+      // An unexpected error (a page the parsers did not foresee) shows in the
+      // status like any other, instead of escaping the reading.
+      await this.applyFailure(
+        err instanceof CudyError
+          ? err
+          : new CudyError(ERROR_KINDS.PROTOCOL, `unexpected error: ${err.message}`),
+      );
       return;
     }
     logger.debug(
@@ -295,21 +303,32 @@ export class CudyHub {
       const summary = await this.optionalPage(PATHS.CELLULAR);
       const detail = summary ? await this.optionalPage(PATHS.CELLULAR_DETAIL) : null;
       cellular = parseCellular(`${summary ?? ''}${detail ?? ''}`);
-      // A router without modem keeps none; the page is tried again at the next
-      // configuration.
-      this.cellularSupported = cellular !== null;
+      if (cellular) {
+        this.cellularSupported = true;
+      } else if (summary !== undefined && this.cellularSupported === null) {
+        // Answered 404, or loaded without any modem field: no modem. Tried
+        // again at the next configuration. A failed request proves nothing.
+        this.cellularSupported = false;
+      }
     }
     return { devices, wan, cellular };
   }
 
-  /** A status page that some models do not have: missing or unreadable reads as null. */
+  /**
+   * A status page that some models do not have: null when absent (404,
+   * refused), undefined when the request failed (an error, a timeout): the
+   * device list was read, so the reading goes on without this page.
+   */
   async optionalPage(path) {
     try {
       return await this.client.page(path, { optional: true });
     } catch (err) {
-      if (err instanceof CudyError && err.kind === ERROR_KINDS.PROTOCOL) {
+      if (
+        err instanceof CudyError &&
+        (err.kind === ERROR_KINDS.PROTOCOL || err.kind === ERROR_KINDS.UNREACHABLE)
+      ) {
         logger.debug(`${this.label()}: ${err.message}`);
-        return null;
+        return undefined;
       }
       throw err;
     }
@@ -459,9 +478,10 @@ export class CudyHub {
   async applyInternet(before, reading, now, widgetsChanged) {
     const internet = CudyHub.internetOf(reading);
     if (internet === null) {
-      return;
+      return; // a reading without link information keeps the last known state
     }
-    const was = before ? CudyHub.internetOf(before) : null;
+    const was = before ? this.lastInternet : null;
+    this.lastInternet = internet;
     if (was === null) {
       if (!internet) {
         this.internetDownSince = now;
@@ -776,9 +796,17 @@ export class CudyHub {
 
   // --- Actions ---------------------------------------------------------------------------
 
-  /** A fresh reading, or the reason why there is none (an ActionFailure). */
-  async readNow() {
-    this.authRetryAfter = 0;
+  /**
+   * A fresh reading, or the reason why there is none (an ActionFailure). A
+   * scene honours the delay after a refused password (it may run often: a
+   * login at each run could lock the router); "Test the connection" does not.
+   */
+  async readNow({ retryAuth = false } = {}) {
+    if (retryAuth) {
+      this.authRetryAfter = 0;
+    } else if (this.snapshot.error?.kind === ERROR_KINDS.AUTH && this.now() < this.authRetryAfter) {
+      throw new ActionFailure(errorMessage(ERROR_KINDS.AUTH));
+    }
     await this.freshReading();
     if (!this.ready()) {
       throw new ActionFailure(this.connectionStatus().message);
@@ -814,7 +842,7 @@ export class CudyHub {
 
   /** "Test the connection": read everything again, at once. */
   async testConnection() {
-    await this.readNow();
+    await this.readNow({ retryAuth: true });
     const message = {};
     for (const language of Object.keys(REPORT_TEXT)) {
       message[language] = this.report(language);

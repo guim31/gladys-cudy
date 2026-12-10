@@ -203,7 +203,13 @@ export class CudyClient {
         firmware: page.firmware ?? this.identity?.firmware ?? null,
       };
       const action = new URL(page.form.action || path, `${this.origin()}${path}`);
-      return { ...page, path, actionPath: `${action.pathname}${action.search}` };
+      return {
+        ...page,
+        path,
+        actionPath: `${action.pathname}${action.search}`,
+        // The page of the challenge firmware loads sysauth.js and jsencrypt.
+        challengePage: /sysauth\.js|jsencrypt/i.test(response.body),
+      };
     }
     throw new CudyError(ERROR_KINDS.NOT_CUDY, 'GET login page: too many redirects');
   }
@@ -220,17 +226,30 @@ export class CudyClient {
       },
       where: 'POST login challenge',
     });
-    if (response.status !== 200) {
+    const html = /^\s*</.test(response.body ?? '');
+    // No such endpoint: a 404, or the login page (LuCI answers it, in 403 or
+    // 200, for any admin path without session) on the older firmware.
+    if (response.status === 404 || response.status === 405 || (html && !page.challengePage)) {
       return null;
     }
+    if (response.status !== 200 || html) {
+      // The firmware uses the challenge but did not give one (busy, limited):
+      // never fall back on a weaker scheme, which would send the password.
+      throw new CudyError(
+        ERROR_KINDS.PROTOCOL,
+        `POST login challenge: HTTP ${response.status}, no challenge`,
+      );
+    }
+    let data;
     try {
-      const data = JSON.parse(response.body);
-      return data && typeof data.salt === 'string' && typeof data.key === 'string' && data.salt
-        ? data
-        : null;
+      data = JSON.parse(response.body);
     } catch {
-      return null;
+      data = null;
     }
+    if (!data || typeof data.salt !== 'string' || typeof data.key !== 'string' || !data.salt) {
+      throw new CudyError(ERROR_KINDS.PROTOCOL, 'POST login challenge: unexpected answer');
+    }
+    return data;
   }
 
   /** Log in, with the scheme the router offers. Throws a CudyError. */
@@ -251,7 +270,7 @@ export class CudyClient {
           `login challenge not usable (${err.code ?? 'bad key'})`,
         );
       }
-    } else if (form.salt && form.token) {
+    } else if (form.salt) {
       scheme = 'salted';
       password = saltedProof(this.password, form.salt, form.token);
     }
@@ -293,8 +312,10 @@ export class CudyClient {
    */
   async page(path, { optional = false } = {}) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      let fresh = false;
       if (!this.cookie) {
         await this.login();
+        fresh = true;
       }
       const response = await this.send(path);
       const expired =
@@ -302,6 +323,10 @@ export class CudyClient {
         response.status === 401 ||
         (response.status >= 300 && response.status < 400) ||
         (response.status === 200 && isLoginPage(response.body));
+      if (expired && optional && fresh) {
+        // Refused right after a login: this account or model has no such page.
+        return null;
+      }
       if (expired) {
         this.cookie = null;
         continue;
