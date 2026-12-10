@@ -229,7 +229,14 @@ export class CudyClient {
     const html = /^\s*</.test(response.body ?? '');
     // No such endpoint: a 404, or the login page (LuCI answers it, in 403 or
     // 200, for any admin path without session) on the older firmware.
-    if (response.status === 404 || response.status === 405 || (html && !page.challengePage)) {
+    // The salted form (LT, P) loads the same scripts: its token and salt tell
+    // it apart, and its scheme is hashed, so falling back on it is safe.
+    if (
+      response.status === 404 ||
+      response.status === 405 ||
+      page.form.salt ||
+      (html && !page.challengePage)
+    ) {
       return null;
     }
     if (response.status !== 200 || html) {

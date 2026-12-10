@@ -268,6 +268,10 @@ export class FakeCudy {
       return this.response(200, this.loginPage());
     }
     if (path === '/cgi-bin/luci/admin/login' && method === 'POST') {
+      if (this.scheme === 'salted') {
+        // As LuCI answers any admin path without session: the login page.
+        return this.response(403, this.loginPage());
+      }
       if (this.scheme !== 'challenge') {
         return this.response(404, '<h1>Not Found</h1>');
       }

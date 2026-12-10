@@ -204,3 +204,17 @@ test('an optional page refused right after a login is absent, not a session loop
   assert.equal(await client.page(PATHS.CELLULAR, { optional: true }), null);
   assert.equal(router.logins, 1);
 });
+
+for (const status of [200, 403]) {
+  test(`the salted P5 answering its login page (${status}) to the challenge logs in salted`, async () => {
+    const { router, client } = setup({ scheme: 'salted' });
+    const handle = router.handle.bind(router);
+    router.handle = async (url, options) =>
+      url.endsWith('/admin/login')
+        ? { status, headers: {}, body: fixture('p5_login_salt.html') }
+        : handle(url, options);
+    await client.page(PATHS.DEVICES);
+    assert.equal(client.scheme, 'salted');
+    assert.equal(router.failedLogins, 0);
+  });
+}
