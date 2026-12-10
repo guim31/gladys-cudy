@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-10
+
 ### Added
 
 - Cudy routers, mesh systems and 4G/5G routers (LT, P series) with the Cudy
@@ -28,4 +30,5 @@ the notes of the version's GitHub Release.
 - "Test the connection" in the configuration.
 - Every text in English, French, German and Spanish.
 
-[Unreleased]: https://github.com/guim31/gladys-cudy/commits/main
+[Unreleased]: https://github.com/guim31/gladys-cudy/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/guim31/gladys-cudy/releases/tag/v1.0.0
